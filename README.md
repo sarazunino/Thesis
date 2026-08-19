@@ -8,13 +8,11 @@ Analizzare le annotazioni effettuate da diversi annotatori su un dataset di imma
 
 1. quanto gli annotatori sono d'accordo tra loro nel complesso;
 2. se l'accordo e la distribuzione delle etichette cambiano in base al genere dell'annotatore (analisi intra-genere);
-3. come queste evidenze debbano informare la costruzione della ground truth da usare per addestrare i modelli di classificazione (ipotesi *gender-agnostic* vs *gender-debiased*).
-
-Il lavoro è stato indicato dal relatore in tre fasi:
+3. come usare questi risultati per decidere il modo migliore di etichettare le immagini prima di allenare i modelli, confrontando un'etichettatura che ignora il genere di chi annota (*gender-agnostic*) con una che ne tiene conto e lo corregge (*gender-debiased*).
 
 - **Fase 1** — statistiche descrittive e Cohen's kappa considerando tutti gli annotatori insieme.
 - **Fase 2** — stesse analisi separando gli annotatori per genere (intra-genere).
-- **Fase 3** (notebook separati) — costruzione delle etichette *gender-agnostic* e *gender-debiased* (fatto) e successivo training dei modelli su cluster Slurm del laboratorio Dijkstra (da avviare).
+- **Fase 3** (notebook separati) — costruzione delle etichette *gender-agnostic* e *gender-debiased* (fatto) e successivo training dei modelli (da avviare).
 
 ## Dataset
 
@@ -41,7 +39,7 @@ Ai fini di questa analisi si considerano solo le annotazioni relative alla categ
 
 Due annotatori sono stati esclusi da tutte le analisi per contributo trascurabile: `rpensa@gmail.com` (10 annotazioni) e `ruggero.pensa@unito.it` (114 annotazioni). Il dataset "pulito" (`df_sens_clean`) usato da qui in poi ha quindi **9 annotatori**, **51.110 annotazioni** e sempre 6.220 immagini.
 
-Il genere degli annotatori **non è presente nei dati originali**: è stato ricostruito manualmente a partire dall'indirizzo email tramite una mappatura esterna (`gender_map`), poiché gli annotatori sono persone note del gruppo di lavoro. Questo è un limite metodologico da esplicitare in tesi (vedi [Limitazioni](#limitazioni)). La mappatura è applicata in [`assign-gender.ipynb`](assign-gender.ipynb), che esporta le annotazioni con la colonna `gender` aggiunta in `data/Immagini S4S-annotation gender.csv` e `data/Immagini S4S nuove-annotation gender.csv` (usate poi da `training.ipynb`).
+Il genere degli annotatori **non è presente nei dati originali**: è stato ricostruito manualmente a partire dall'indirizzo email tramite una mappatura esterna (`gender_map`). La mappatura è applicata in [`assign-gender.ipynb`](assign-gender.ipynb), che esporta le annotazioni con la colonna `gender` aggiunta in `data/Immagini S4S-annotation gender.csv` e `data/Immagini S4S nuove-annotation gender.csv` (usate poi da `training.ipynb`).
 
 ## Metodologia
 
@@ -79,14 +77,6 @@ Notebook di riferimento: [`gender_bias_analysis.ipynb`](gender_bias_analysis.ipy
 7. **Accordo percentuale grezzo** (senza correzione per il caso, calcolato come frazione di etichette coincidenti su tutte le coppie di giudizi M×F, M×M, F×F sulla stessa immagine): F-F 0,82, M-M 0,76, M-F 0,72 — risultato coerente con il kappa.
 8. **Kappa intra-genere** (kappa a coppie calcolato separatamente entro ciascun gruppo): F kappa medio 0,449 (mediano 0,482, pesato 0,455, 3 coppie); M kappa medio 0,386 (mediano 0,301, pesato 0,437, 15 coppie). Il gruppo M mostra più variabilità interna (una coppia quasi perfettamente allineata e un annotatore molto disallineato), il gruppo F è più uniforme ma meno rappresentativo per la bassa numerosità.
 
-## Limitazioni
-
-- Il **genere è stato inferito manualmente** dagli indirizzi email/identità note, non è un dato dichiarato nel dataset originale.
-- Il kappa "complessivo" e quello "intra-genere" sono **medie di kappa pairwise**, non un kappa multi-annotatore aggregato (es. Fleiss' kappa); è una scelta metodologica esplicitata nel notebook.
-- Il gruppo delle annotatrici F è **numericamente piccolo** (3 persone, 3 coppie), quindi le stime di accordo intra-F sono meno robuste rispetto a quelle del gruppo M (6 persone, 15 coppie).
-- La prevalenza sbilanciata delle classi (Non sensibile >> Sensibile) può influenzare il valore del kappa (effetto noto della paradossalità del kappa in presenza di forte sbilanciamento).
-- Due annotatori (`rpensa@gmail.com`, 10 annotazioni, e `ruggero.pensa@unito.it`, 114 annotazioni) sono stati esclusi dalle analisi per contributo trascurabile.
-
 ## Conclusioni (Fase 1 + Fase 2)
 
 Il dataset pulito (51.110 annotazioni su 6.220 immagini, 9 annotatori) è dominato dalla classe "Non sensibile" (~70,7%), mentre "Sensibile" costituisce ~28,3%. Nonostante un'ampia quota di immagini con consenso elevato (~40,8% con accordo massimo), l'accordo inter-annotatore a coppie è solo scarso/moderato (kappa medio ≈0,34, mediano ≈0,30), a indicare una soggettività non trascurabile nel giudizio. L'analisi intra-genere mostra che le coppie dello stesso genere sono mediamente più concordi delle coppie miste, e che gli annotatori di genere M etichettano "Sensibile" con frequenza sistematicamente maggiore rispetto alle annotatrici F — un pattern coerente sia nel Cohen's kappa sia nell'accordo percentuale grezzo, e quindi un indizio non banale di un possibile gender bias nella costruzione delle etichette.
@@ -100,11 +90,11 @@ Notebook: [`assign-gender.ipynb`](assign-gender.ipynb) → [`training.ipynb`](tr
 - dataset originale: 34.065 annotazioni, 9 annotatori, 3.785 immagini
 - immagini nuove: 17.045 annotazioni, 7 annotatori (il gruppo F non è coperto dalle immagini nuove nello stesso modo: alcuni annotatori non hanno partecipato a questo batch), 2.435 immagini
 
-**Definizione operativa scelta per le due ipotesi di etichettatura** (risolve il punto lasciato aperto dal relatore su "come costruire il debiased"):
+**Definizione operativa scelta per le due ipotesi di etichettatura**:
 
 - **gender-agnostic**: per ogni immagine, l'etichetta è quella con il maggior numero di voti considerando tutti gli annotatori insieme, senza distinzione di genere (maggioranza assoluta grezza).
 - **gender-debiased**: per ogni immagine si calcola prima la distribuzione delle etichette *separatamente* nel gruppo M e nel gruppo F (normalizzata a 1 entro ciascun gruppo), poi si fa la media delle due distribuzioni dando **peso uguale ai due gruppi** (indipendentemente dal numero di annotatori in ciascuno) e si prende l'etichetta con lo score medio più alto. In questo modo il gruppo M (più numeroso) non "pesa" più del gruppo F nella determinazione dell'etichetta finale.
-- **Gestione dei pareggi**: quando c'è parità tra le etichette con punteggio massimo (nella maggioranza grezza o nello score medio per gruppo), il valore di `label` viene impostato a `NaN`. **Nota implementativa**: la riga dell'immagine resta comunque nel CSV finale (non viene eliminata) — chi userà questi dataset per il training deve applicare un `dropna()` sulla colonna `label` a valle.
+- **Gestione dei pareggi**: quando c'è parità tra le etichette con punteggio massimo (nella maggioranza grezza o nello score medio per gruppo), il valore di `label` viene impostato a `NaN`. **Nota implementativa**: la riga dell'immagine resta comunque nel CSV finale (non viene eliminata) 
 
 **Risultati del confronto tra le due strategie**:
 
@@ -112,11 +102,6 @@ Notebook: [`assign-gender.ipynb`](assign-gender.ipynb) → [`training.ipynb`](tr
 - pareggi (etichetta impostata a `NaN`): dataset originale — 47 su gender-agnostic, 90 su gender-debiased; immagini nuove — 16 su gender-agnostic, 57 su gender-debiased. Il metodo debiased produce sistematicamente più pareggi, perché mediare le proporzioni tra due gruppi di dimensione diversa rende più facile arrivare a un pareggio esatto.
 - quando le etichette differiscono, il cambiamento avviene **quasi sempre in direzione Sensibile → Non sensibile** (dataset originale: 246 casi Sensibile→Non sensibile contro 4 nell'altro verso; immagini nuove: 270 contro 20): la strategia gender-agnostic tende ad assegnare "Sensibile" più spesso della gender-debiased, verosimilmente per il maggior peso implicito del gruppo M (più numeroso) nella maggioranza grezza — coerente con quanto osservato in Fase 2 (gli annotatori M etichettano "Sensibile" più spesso).
 - i dataset finali sono salvati in `train/`: `Dataset agnostic.csv`, `Dataset debiased.csv` (dataset originale, 3.785 righe) e `Dataset agnostic nuove.csv`, `Dataset debiased nuove.csv` (immagini nuove, 2.435 righe) — inclusi i pareggi con `label` vuota, da filtrare prima del training.
-
-**Ancora da fare**: l'addestramento vero e proprio dei modelli di classificazione delle immagini sulle due versioni della ground truth non è ancora stato avviato — `training.ipynb` per ora costruisce solo le etichette, non allena modelli. Il training va eseguito sui cluster del laboratorio Dijkstra tramite code batch Slurm:
-
-- accesso: `ssh` a `slurm.educ.di.unito.it` con le credenziali dei laboratori didattici del Dipartimento;
-- finestre di utilizzo delle code: lun–ven 18:00–08:00, sab–dom tutto il giorno, 24/12–06/01 tutto il giorno; **nel mese di agosto le code sono utilizzabili senza limiti orari**.
 
 ## Struttura del repository
 
