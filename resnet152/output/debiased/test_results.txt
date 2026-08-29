@@ -1,0 +1,9 @@
+run_name: debiased
+labels_csv: final/final_debiased.csv
+select_metric: f1
+test_accuracy: 0.8787
+test_f1: 0.6697
+test_recall_sensibile: 0.6549
+confusion_matrix:
+[[455  34]
+ [ 39  74]]
