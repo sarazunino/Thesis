@@ -1,5 +1,4 @@
 import argparse
-import os
 import time
 from pathlib import Path
 
@@ -12,195 +11,144 @@ from torch.utils.data import Dataset, DataLoader
 from torchvision import models, transforms
 
 ImageFile.LOAD_TRUNCATED_IMAGES = True
+torch.backends.cudnn.benchmark = True
+
+STRATEGIES = ["agnostic", "debiased", "female_biased"]
+IMG_EXT = ".jpg"
 
 
-# CONFIGURAZIONE 
-ID_COL = "uri"
-LABEL_COL = "label"
-IMG_EXT = ".jpg"  
-LABEL_MAP = None  
-
-
-def image_path_for_id(images_dir: Path, image_id, split: str) -> Path:
-    return images_dir / split / f"{image_id}{IMG_EXT}"
-
-
-# DATASET
-class SensitiveImagesDataset(Dataset):
-    def __init__(self, dataframe: pd.DataFrame, images_dir: Path, transform=None):
-        self.df = dataframe.reset_index(drop=True)
+class ImagesDataset(Dataset):
+    def __init__(self, df, images_dir, transform):
+        self.df = df.reset_index(drop=True)
         self.images_dir = images_dir
         self.transform = transform
 
     def __len__(self):
         return len(self.df)
 
-    def __getitem__(self, idx):
-        row = self.df.iloc[idx]
-        img_path = image_path_for_id(self.images_dir, row[ID_COL], row["split"])
-        image = Image.open(img_path).convert("RGB")
-        if self.transform:
-            image = self.transform(image)
-        label = row[LABEL_COL]
-        return image, torch.tensor(label, dtype=torch.long)
+    def __getitem__(self, i):
+        row = self.df.iloc[i]
+        img = Image.open(self.images_dir / row["split"] / f"{row['uri']}{IMG_EXT}").convert("RGB")
+        return self.transform(img), torch.tensor(row["label"], dtype=torch.long)
 
 
-# MODELLO
-def build_model() -> nn.Module:
+def build_model():
     model = models.resnet152(weights=models.ResNet152_Weights.IMAGENET1K_V2)
-
-    num_features = model.fc.in_features
-    model.fc = nn.Linear(num_features, 2)
+    model.fc = nn.Linear(model.fc.in_features, 2)
     return model
 
 
-# TRAIN
-def run_epoch(model, dataloader, criterion, optimizer, device, train: bool, use_amp: bool = False):
-    model.train() if train else model.eval()
+def run_epoch(model, loader, criterion, optimizer, device, train, use_amp):
+    model.train(train)
+    total_loss, preds, labels = 0.0, [], []
+    with torch.set_grad_enabled(train):
+        for x, y in loader:
+            x = x.to(device, non_blocking=True, memory_format=torch.channels_last)
+            y = y.to(device, non_blocking=True)
+            with torch.autocast("cuda", dtype=torch.bfloat16, enabled=use_amp):
+                out = model(x)
+                loss = criterion(out.float(), y)
+            if train:
+                optimizer.zero_grad(set_to_none=True)
+                loss.backward()
+                optimizer.step()
+            total_loss += loss.item() * x.size(0)
+            preds += out.argmax(1).cpu().tolist()
+            labels += y.cpu().tolist()
+    return {
+        "loss": total_loss / len(loader.dataset),
+        "acc": accuracy_score(labels, preds),
+        "f1": f1_score(labels, preds, zero_division=0),
+        "recall": recall_score(labels, preds, zero_division=0),
+    }, labels, preds
 
-    total_loss = 0.0
-    all_preds, all_labels = [], []
 
-    torch.set_grad_enabled(train)
-    for images, labels in dataloader:
-        images, labels = images.to(device), labels.to(device)
+def train_strategy(name, seed, args, device, use_amp, all_labels):
+    torch.manual_seed(seed)
+    out_dir = Path(args.output_dir) / name / f"seed{seed}"
+    out_dir.mkdir(parents=True, exist_ok=True)
 
-        if train:
-            optimizer.zero_grad()
+    df = pd.read_csv(Path(args.labels_dir) / f"final_{name}.csv")
+    parts = {s: df[df["split"] == s] for s in ["train", "val", "test"]}
+    print(f"[{name} s{seed}] " + "  ".join(f"{s}: {len(d)}" for s, d in parts.items()))
 
-        if use_amp:
-            with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
-                outputs = model(images)
-                loss = criterion(outputs, labels)
-        else:
-            outputs = model(images)
-            loss = criterion(outputs, labels)
+    norm = transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225])
+    train_tf = transforms.Compose([transforms.Resize(256), transforms.RandomCrop(224), transforms.RandomHorizontalFlip(), transforms.ToTensor(), norm])
+    eval_tf = transforms.Compose([transforms.Resize(256), transforms.CenterCrop(224), transforms.ToTensor(), norm])
 
-        if train:
-            loss.backward()
-            optimizer.step()
+    images_dir = Path(args.images_dir)
+    def loader(split, tf, shuffle):
+        return DataLoader(ImagesDataset(parts[split], images_dir, tf), batch_size=args.batch_size,
+                          shuffle=shuffle, num_workers=args.num_workers, pin_memory=device.type == "cuda", persistent_workers=args.num_workers > 0)
+    train_loader = loader("train", train_tf, True)
+    val_loader = loader("val", eval_tf, False)
+    test_loader = loader("test", eval_tf, False)
 
-        total_loss += loss.item() * images.size(0)
-        preds = outputs.argmax(dim=1)
-        all_preds.extend(preds.cpu().tolist())
-        all_labels.extend(labels.cpu().tolist())
+    counts = parts["train"]["label"].value_counts().sort_index()
+    weights = (len(parts["train"]) / (2 * counts)).to_numpy()
+    print(f"[{name} s{seed}] pesi classe: {weights.round(2)}")
 
-    avg_loss = total_loss / len(dataloader.dataset)
-    acc = accuracy_score(all_labels, all_preds)
-    f1 = f1_score(all_labels, all_preds, zero_division=0)
-    recall = recall_score(all_labels, all_preds, zero_division=0)  
-    return avg_loss, acc, f1, recall, all_labels, all_preds
+    model = build_model().to(device).to(memory_format=torch.channels_last)
+    criterion = nn.CrossEntropyLoss(weight=torch.tensor(weights, dtype=torch.float32, device=device))
+    optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)
+
+    best, log = -1.0, []
+    for epoch in range(1, args.epochs + 1):
+        t0 = time.time()
+        tr, _, _ = run_epoch(model, train_loader, criterion, optimizer, device, True, use_amp)
+        va, _, _ = run_epoch(model, val_loader, criterion, optimizer, device, False, use_amp)
+        log.append({"epoch": epoch, **{f"train_{k}": v for k, v in tr.items()},
+                    **{f"val_{k}": v for k, v in va.items()}, "seconds": time.time() - t0})
+        print(f"[{name} s{seed}] {epoch}/{args.epochs} train_loss={tr['loss']:.4f} train_f1={tr['f1']:.4f} val_loss={va['loss']:.4f} val_f1={va['f1']:.4f} val_recall={va['recall']:.4f}")
+        if va[args.select_metric] > best:
+            best = va[args.select_metric]
+            torch.save(model.state_dict(), out_dir / "best_model.pt")
+    pd.DataFrame(log).to_csv(out_dir / "train_log.csv", index=False)
+
+    model.load_state_dict(torch.load(out_dir / "best_model.pt", map_location=device))
+    te, y_true, y_pred = run_epoch(model, test_loader, criterion, optimizer, device, False, use_amp)
+    cm = confusion_matrix(y_true, y_pred)
+    print(f"[{name} s{seed}] TEST acc={te['acc']:.4f} f1={te['f1']:.4f} recall={te['recall']:.4f}\n{cm}")
+
+    with open(out_dir / "test_results.txt", "w") as f:
+        f.write(f"strategy: {name}\nseed: {seed}\nselect_metric: {args.select_metric}\ntest_accuracy: {te['acc']:.4f}\ntest_f1: {te['f1']:.4f}\n"
+                f"test_recall_sensibile: {te['recall']:.4f}\nconfusion_matrix:\n{cm}\n")
+
+    preds = parts["test"][["uri", "split"]].copy()
+    preds["pred"] = y_pred
+    preds.merge(all_labels, on="uri", how="left").to_csv(out_dir / "test_predictions.csv", index=False)
+
+    del model, optimizer, train_loader, val_loader, test_loader
+    torch.cuda.empty_cache()
 
 
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--labels_csv", type=str, required=True, help="Percorso al csv delle etichette (label_agnostic.csv o label_debiased.csv)")
-    parser.add_argument("--images_dir", type=str, required=True, help="Cartella contenente le immagini")
-    parser.add_argument("--output_dir", type=str, default="./output", help="Dove salvare checkpoint e log")
-    parser.add_argument("--run_name", type=str, required=True, help="Nome identificativo dell'esperimento, es. 'agnostic' o 'debiased'")
-    parser.add_argument("--epochs", type=int, default=15)
-    parser.add_argument("--batch_size", type=int, default=16, help="Più piccolo di prima")
-    parser.add_argument("--lr", type=float, default=1e-5, help="Learning rate basso di default")
-    parser.add_argument("--use_amp", action="store_true", help="Usa mixed precision (bfloat16)")
-    parser.add_argument("--select_metric", type=str, default="f1", choices=["f1", "recall"], help="Metrica su cui scegliere il checkpoint migliore (default f1)")
-    parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--num_workers", type=int, default=4, help="Processi paralleli per il caricamento immagini")
-    args = parser.parse_args()
-
-    output_dir = Path(args.output_dir) / args.run_name
-    output_dir.mkdir(parents=True, exist_ok=True)
+    p = argparse.ArgumentParser()
+    p.add_argument("--images_dir", required=True)
+    p.add_argument("--labels_dir", default="resnet152/final")
+    p.add_argument("--output_dir", default="./output")
+    p.add_argument("--strategies", nargs="+", default=STRATEGIES, choices=STRATEGIES)
+    p.add_argument("--seeds", nargs="+", type=int, default=[42, 43, 44])
+    p.add_argument("--epochs", type=int, default=15)
+    p.add_argument("--batch_size", type=int, default=16)
+    p.add_argument("--lr", type=float, default=1e-5)
+    p.add_argument("--no_amp", action="store_true", help="Disattiva la mixed precision")
+    p.add_argument("--select_metric", default="f1", choices=["f1", "recall"])
+    p.add_argument("--num_workers", type=int, default=4)
+    args = p.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    print(f"[{args.run_name}] Device: {device}")
+    use_amp = device.type == "cuda" and not args.no_amp
+    print(f"Device: {device} | AMP bf16: {use_amp}")
 
-    df = pd.read_csv(args.labels_csv)
-    if LABEL_MAP is not None:
-        df[LABEL_COL] = df[LABEL_COL].map(LABEL_MAP)
-    df = df.dropna(subset=[LABEL_COL])
-    df[LABEL_COL] = df[LABEL_COL].astype(int)
+    all_labels = None
+    for s in STRATEGIES:
+        d = pd.read_csv(Path(args.labels_dir) / f"final_{s}.csv")[["uri", "label"]].rename(columns={"label": f"label_{s}"})
+        all_labels = d if all_labels is None else all_labels.merge(d, on="uri")
 
-    if "split" not in df.columns:
-        raise ValueError("Il csv non contiene la colonna 'split'")
-
-    train_df = df[df["split"] == "train"]
-    val_df = df[df["split"] == "val"]
-    test_df = df[df["split"] == "test"]
-    print(f"[{args.run_name}] Train: {len(train_df)}  Val: {len(val_df)}  Test: {len(test_df)}")
-
-    normalize = transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])
-    train_transform = transforms.Compose([transforms.Resize(256),transforms.RandomCrop(224),transforms.RandomHorizontalFlip(),transforms.ToTensor(),normalize,])
-    
-    eval_transform = transforms.Compose([transforms.Resize(256),transforms.CenterCrop(224),transforms.ToTensor(),normalize,])
-
-    images_dir = Path(args.images_dir)
-    train_ds = SensitiveImagesDataset(train_df, images_dir, train_transform)
-    val_ds = SensitiveImagesDataset(val_df, images_dir, eval_transform)
-    test_ds = SensitiveImagesDataset(test_df, images_dir, eval_transform)
-
-    train_loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True, num_workers=args.num_workers)
-    val_loader = DataLoader(val_ds, batch_size=args.batch_size, shuffle=False, num_workers=args.num_workers)
-    test_loader = DataLoader(test_ds, batch_size=args.batch_size, shuffle=False, num_workers=args.num_workers)
-
-    # --- modello, loss, optimizer ---
-    model = build_model().to(device)
-    criterion = nn.CrossEntropyLoss()
-    trainable_params = [p for p in model.parameters() if p.requires_grad]
-    n_trainable = sum(p.numel() for p in trainable_params)
-    n_total = sum(p.numel() for p in model.parameters())
-    print(f"[{args.run_name}] Fine-tuning completo -- parametri allenabili: {n_trainable:,} / {n_total:,} "
-          f"({n_trainable / n_total * 100:.1f}%)")
-    optimizer = torch.optim.Adam(trainable_params, lr=args.lr)
-
-    best_val_metric = -1.0
-    log_path = output_dir / "train_log.csv"
-    with open(log_path, "w") as f:
-        f.write("epoch,train_loss,train_acc,train_f1,train_recall,val_loss,val_acc,val_f1,val_recall,seconds\n")
-
-    for epoch in range(1, args.epochs + 1):
-        t0 = time.time()
-        train_loss, train_acc, train_f1, train_recall, _, _ = run_epoch(model, train_loader, criterion, optimizer, device, train=True, use_amp=args.use_amp)
-
-        val_loss, val_acc, val_f1, val_recall, _, _ = run_epoch(model, val_loader, criterion, optimizer, device, train=False, use_amp=args.use_amp)
-        dt = time.time() - t0
-
-        print(f"[{args.run_name}] Epoch {epoch}/{args.epochs} "
-              f"train_loss={train_loss:.4f} train_f1={train_f1:.4f} train_recall={train_recall:.4f} "
-              f"val_loss={val_loss:.4f} val_f1={val_f1:.4f} val_recall={val_recall:.4f} ({dt:.1f}s)")
-
-        with open(log_path, "a") as f:
-            f.write(f"{epoch},{train_loss:.4f},{train_acc:.4f},{train_f1:.4f},{train_recall:.4f},"
-                    f"{val_loss:.4f},{val_acc:.4f},{val_f1:.4f},{val_recall:.4f},{dt:.1f}\n")
-
-        val_metric = val_f1 if args.select_metric == "f1" else val_recall
-        if val_metric > best_val_metric:
-            best_val_metric = val_metric
-            torch.save(model.state_dict(), output_dir / "best_model.pt")
-
-    # --- valutazione finale su test set, con il modello migliore ---
-    model.load_state_dict(torch.load(output_dir / "best_model.pt", map_location=device))
-    test_loss, test_acc, test_f1, test_recall, test_labels, test_preds = run_epoch(
-        model, test_loader, criterion, optimizer, device, train=False, use_amp=args.use_amp
-    )
-    cm = confusion_matrix(test_labels, test_preds)
-
-    print(f"[{args.run_name}] TEST  acc={test_acc:.4f}  f1={test_f1:.4f}  recall_sensibile={test_recall:.4f}")
-    print(f"[{args.run_name}] Confusion matrix:\n{cm}")
-
-    with open(output_dir / "test_results.txt", "w") as f:
-        f.write(f"run_name: {args.run_name}\n")
-        f.write(f"labels_csv: {args.labels_csv}\n")
-        f.write(f"select_metric: {args.select_metric}\n")
-        f.write(f"test_accuracy: {test_acc:.4f}\n")
-        f.write(f"test_f1: {test_f1:.4f}\n")
-        f.write(f"test_recall_sensibile: {test_recall:.4f}\n")
-        f.write(f"confusion_matrix:\n{cm}\n")
-
-    test_df = test_df.copy()
-    test_df["pred"] = test_preds
-    test_df["true"] = test_labels
-    test_df.to_csv(output_dir / "test_predictions.csv", index=False)
-
-    print(f"[{args.run_name}] Fatto. Risultati salvati in: {output_dir}")
+    for seed in args.seeds:
+        for name in args.strategies:
+            train_strategy(name, seed, args, device, use_amp, all_labels)
 
 
 if __name__ == "__main__":
