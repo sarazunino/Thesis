@@ -1,0 +1,9 @@
+strategy: agnostic
+seed: 42
+select_metric: f1
+test_accuracy: 0.8913
+test_f1: 0.7426
+test_recall_sensibile: 0.7928
+confusion_matrix:
+[[412  38]
+ [ 23  88]]

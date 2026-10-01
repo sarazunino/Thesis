@@ -1,90 +1,103 @@
-# Risultati — ResNet152
+# ResNet152
 
-## Obiettivo
+ResNet-152 è una rete neurale convoluzionale profonda utilizzata principalmente per la visione artificiale e il riconoscimento delle immagini.
 
-Confrontare due strategie di etichettatura della sensibilità delle immagini
-(sensibile / non sensibile):
+## Overview
+
+Confrontare tre strategie di etichettatura della sensibilità delle immagini
 
 - **gender-agnostic**: media grezza di tutti i giudizi
 - **gender-debiased**: i due generi di annotatori pesano 50/50
   nell'aggregazione, indipendentemente da quanti annotatori ci sono per
   ciascun genere.
+- **female-biased**: il gruppo F ha un peso maggiore sulla media finale
 
-**il metodo di aggregazione delle etichette cambia in
-modo misurabile il comportamento di un classificatore addestrato su quei
-dati?**
+Le tre strategie usano l'intersezione delle immagini valide in tutte e tre le etichettature.
 
-## Dataset
+| Strategia | Positivi | % |
+|---|---|---|
+| agnostic | 1266 | 22,5% |
+| debiased | 1053 | 18,7% |
+| female biased | 963 | 17,1% |
+ 
+Sulle stesse foto il numero di "Sensibile" diminuisce al crescere del peso del gruppo F.
 
-**Allineamento dei casi ambigui.** Quando il consenso tra annotatori era
-esattamente 0.5/0.5, la label risultante è NaN. Poiché i casi ambigui non
-coincidono tra le due versioni, è stata calcolata l'unione degli uri
-ambigui in agnostic O debiased, ed esclusa da **entrambe** le versioni, per
-garantire che i due dataset finali contengano esattamente le stesse
-immagini.
-
-| | Conteggio |
-|---|---|
-| Uri totali | 6220 |
-| NaN solo in agnostic | 69 |
-| NaN solo in debiased | 141 |
-| NaN in entrambe le versioni | 2 |
-| **Totale uri esclusi** | **212** |
-| **Uri rimanenti, allineati** | **6008** |
-
-**Distribuzione delle classi** (dataset pulito, 6008 immagini):
-
-| | Non sensibile | Sensibile | Rapporto |
-|---|---|---|---|
-| agnostic | 4393 | 1615 | 2.7 : 1 |
-| debiased | 4791 | 1217 | 3.9 : 1 |
-
-Il ribilanciamento per genere degli annotatori sposta
-immagini dalla classe "sensibile" a "non sensibile": la classe minoritaria
-si riduce del **24.6%** (1615 → 1217 esempi), aggravando lo sbilanciamento
-già presente nel dataset.
+**il metodo di etichettatura cambia il comportamento di un classificatore addestrato su quei dati?**
 
 ## Risultati
 
-| Metrica | Agnostic | Debiased |
-|---|---|---|
-| Accuracy | 0.8571 | 0.8787 |
-| F1 (classe sensibile) | **0.7278** | **0.6697** |
-| Recall (classe sensibile) | 0.7667 | 0.6549 |
-| Precision (classe sensibile) | 0.693 | 0.685 |
-
-**Confusion matrix — agnostic** (righe: vero, colonne: predetto; 0=non sensibile, 1=sensibile):
+**Confusion matrix: agnostic**
 ```
           pred 0   pred 1
-true 0      401       51
-true 1       35      115
+true 0      408.3    41.7
+true 1       22      89
 ```
 
-**Confusion matrix — debiased**:
+**Confusion matrix: debiased**:
 ```
           pred 0   pred 1
-true 0      455       34
-true 1       39       74
+true 0      423.7    41.3
+true 1      19.3     76.7
 ```
 
-## Interpretazione 
+**Confusion matrix: female-biased**:
+```
+          pred 0   pred 1
+true 0      430      38
+true 1      23.7     69
+```
 
-Il modello addestrato sulle etichette *debiased* ottiene un'**accuracy più alta** rispetto al modello *agnostic* (**87.9%** contro **85.7%**). Tuttavia, ottiene risultati peggiori nel riconoscere la classe *sensibile*: l'**F1-score** diminuisce dell'**8.0%** e il **recall** del **14.6%**.
+Ogni modello è valutato sul test set con la propria label. Media ± deviazione standard su 3 seed (42, 43, 44).
 
-Una prima spiegazione riguarda lo **sbilanciamento delle classi**. Nella versione *debiased*, la classe *non sensibile* è molto più numerosa rispetto alla classe *sensibile* (rapporto **3.9:1** contro **2.7:1** nella versione *agnostic*). In questa situazione, un modello può ottenere un'**accuracy complessiva più alta** semplicemente perché tende a predire più spesso la classe maggioritaria, cioè *non sensibile*. Questo può però peggiorare la capacità di riconoscere correttamente i contenuti sensibili, come mostrano il **recall** e l'**F1-score**.
+| Metrica | Agnostic | Debiased | Female biased |
+|---|---|---|---|
+| Accuracy | 0.887 ± 0.010 | 0.892 ± 0.003 | 0.890 ± 0.007 |
+| F1 (classe sensibile) | 0.737 ± 0.013 | 0.716 ± 0.015 | 0.692 ± 0.013 |
+| Recall (classe sensibile) | 0.802 ± 0.016 | 0.799 ± 0.078 | 0.746 ± 0.006 |
+| Precision (classe sensibile) | 0.683 ± 0.032 | 0.652 ± 0.029 | 0.647 ± 0.026 |
 
-Il ribilanciamento in base al genere degli annotatori contribuisce a questo problema: nella versione *debiased*, il numero di esempi della classe *sensibile* diminuisce del **24.6%**, passando da **1615 a 1217**. Di conseguenza, il dataset diventa ancora più sbilanciato.
+**F1 incrociata**
 
-Tuttavia, la differenza tra i due metodi non sembra dipendere solo dal numero di esempi. L'analisi dei dati mostra infatti che il debiasing fa emergere più chiaramente i **disaccordi tra annotatori**. I casi completamente ambigui, con consenso **0.5/0.5**, passano da **69** nella media grezza a **141** nella versione *debiased*, quindi più del doppio.
+| Modello | eval agnostic | eval debiased | eval female biased |
+|---|---|---|---|
+| agnostic | 0.737 ± 0.013 | 0.692 ± 0.029 | 0.686 ± 0.033 |
+| debiased | 0.703 ± 0.024 | 0.716 ± 0.015 | 0.707 ± 0.014 |
+| female biased | 0.672 ± 0.020 | 0.695 ± 0.011 | 0.692 ± 0.013 |
 
-Questo suggerisce che esistano alcune immagini giudicate in modo diverso a seconda del genere degli annotatori. Nella versione *agnostic*, l'opinione del gruppo più numeroso può avere un peso maggiore e determinare l'etichetta finale. Se, come osservato nei dati, gli uomini tendono a classificare più spesso un'immagine come *sensibile*, alcuni casi incerti possono quindi essere etichettati come sensibili.
+**Recall e precision incrociate**
 
-Nella versione *debiased*, invece, il peso dei due generi viene reso uguale. In questo modo, i disaccordi diventano più evidenti: alcuni casi risultano ambigui e vengono esclusi dal dataset, mentre altri possono ricevere un'etichetta diversa.
+| Recall | eval agnostic | eval debiased | eval female biased |
+|---|---|---|---|
+| agnostic | 0,802 ± 0,016 | 0,816 ± 0,006 | 0,824 ± 0,012 |
+| debiased | 0,727 ± 0,077 | 0,799 ± 0,078 | 0,803 ± 0,076 |
+| female biased | 0,661 ± 0,005 | 0,736 ± 0,006 | 0,746 ± 0,006 |
+ 
+| Precision | eval agnostic | eval debiased | eval female biased |
+|---|---|---|---|
+| agnostic | 0,683 ± 0,032 | 0,601 ± 0,042 | 0,589 ± 0,043 |
+| debiased | 0,686 ± 0,025 | 0,652 ± 0,029 | 0,635 ± 0,030 |
+| female biased | 0,684 ± 0,036 | 0,659 ± 0,024 | 0,647 ± 0,026 |
 
-Di conseguenza, la classe *sensibile* nella versione *agnostic* non è solo più grande, ma potrebbe contenere anche più immagini *borderline*, cioè casi sui quali gli annotatori non sono completamente d'accordo. Il modello *agnostic* viene quindi addestrato su una **definizione più ampia** della classe *sensibile*, mentre il modello *debiased* viene addestrato su una **definizione più ristretta e conservativa**.
+**Immagini su cui le label divergono**
+ 
+Nel test set solo 22 immagini su 561 hanno label diverse tra strategie.
+ 
+| Pattern (A=agnostic, D=debiased, F=female biased) | Immagini |
+|---|---|
+| A1 D0 F0 | 15 |
+| A1 D1 F0 | 5 |
+| A0 D0 F1 | 2 |
+ 
+Numero di predizioni "Sensibile" per modello su queste immagini:
+ 
+| Pattern | agnostic | debiased | female biased |
+|---|---|---|---|
+| A1 D0 F0 (15 immagini) | 0,71 | 0,27 | 0,18 |
+| A1 D1 F0 (5 immagini) | 0,53 | 0,53 | 0,47 |
+| A0 D0 F1 (2 immagini) | 0,50 | 0,33 | 0,50 |
+ 
+Sulle 15 immagini `A1 D0 F0` i modelli debiased e female biased predicono "Sensibile" molto meno dell'agnostic (27% e 18% contro 71%). L'etichettatura cambia ciò che il modello impara. 
 
-Questa differenza potrebbe contribuire a spiegare il calo del **recall** e dell'**F1-score**. Il modello *debiased* potrebbe essere meno propenso a classificare come sensibili i casi meno chiari o più vicini al confine tra le due classi. Allo stesso tempo, il maggiore sbilanciamento delle classi può contribuire all'aumento dell'**accuracy complessiva**.
+## Interpretazione/Conclusione
 
-Per questo motivo, l'**accuracy da sola non è sufficiente** per stabilire quale metodo di etichettatura funzioni meglio. Se l'obiettivo è non perdere contenuti sensibili, sono particolarmente importanti il **recall** e l'**F1-score** della classe *sensibile*. Da questo punto di vista, il modello *debiased* ottiene risultati peggiori.
-
-Questo non significa che il debiasing sia un approccio sbagliato. Al contrario, corregge un **problema reale di rappresentazione tra i generi degli annotatori** e rende visibili disaccordi che nella media grezza possono rimanere nascosti. I risultati suggeriscono però un possibile **compromesso**: rendere la rappresentazione degli annotatori più equilibrata può modificare non solo il numero di esempi nelle classi, ma anche il modo in cui viene definita la classe *sensibile*. Questa modifica può avere un **costo in termini di prestazioni del modello**, soprattutto nella capacità di riconoscere i contenuti sensibili.
+L'effetto sulle etichette è reale e direzionale. Le tre etichettature producono label diverse solo su una quota ridotta di immagini e le differenze di F1 tra i modelli sono modeste e confrontabili con la variabilità tra seed. L'effetto più evidente riguarda le immagini su cui le label divergono, i modelli debiased e female biased predicono "Sensibile" molto meno dell'agnostic, segno che il modello assorbe lo spostamento delle etichette. 

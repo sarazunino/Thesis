@@ -1,9 +1,0 @@
-run_name: agnostic
-labels_csv: final/final_agnostic.csv
-select_metric: f1
-test_accuracy: 0.8571
-test_f1: 0.7278
-test_recall_sensibile: 0.7667
-confusion_matrix:
-[[401  51]
- [ 35 115]]
