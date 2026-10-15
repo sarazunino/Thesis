@@ -1,9 +1,0 @@
-strategy: debiased
-seed: 44
-select_metric: f1
-test_accuracy: 0.8895
-test_f1: 0.7304
-test_recall_sensibile: 0.8750
-confusion_matrix:
-[[415  50]
- [ 12  84]]

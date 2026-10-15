@@ -1,9 +1,0 @@
-strategy: female_biased
-seed: 42
-select_metric: f1
-test_accuracy: 0.8984
-test_f1: 0.7077
-test_recall_sensibile: 0.7419
-confusion_matrix:
-[[435  33]
- [ 24  69]]
