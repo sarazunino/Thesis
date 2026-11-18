@@ -69,6 +69,5 @@ if __name__ == "__main__":
         print(f"\n{out}: {len(df)} righe")
         print(df.groupby("split")["label"].value_counts())
 
-    # solo per l'analisi (non serve al training)
     ambiguity = merged[["uri", "n_ambiguous"]].merge(split_df, on="uri", how="inner")
     ambiguity.to_csv(OUTPUT_DIR / "ambiguity_info.csv", index=False)

@@ -37,7 +37,7 @@ L'accordo si colloca in **scarso/moderato**, la maggior parte delle coppie si co
    - M: Non sensibile 66,11%, Sensibile 32,93%, Non so 0,96%
    - Gli annotatori M assegnano "Sensibile" quasi il doppio delle volte rispetto alle annotatrici F.
 - **Variabilità individuale per genere** (percentuale di "Sensibile" per annotatore): mediana F = 20,69% (3 annotatrici), mediana M = 36,06% (6 annotatori); variabilità interna maggiore nel gruppo M (std ≈13,76 vs ≈6,17).
-- **Immagini con massimo disaccordo tra generi**: 55 immagini (0,88% del totale) mostrano una differenza del 100% tra la quota di annotatori M e F che le classificano come "Sensibile".
+- **Immagini con massimo disaccordo tra generi**: 66 immagini mostrano una differenza del 100% tra la quota di annotatori M e F che le classificano come "Sensibile".
 - **Accordo Cohen's kappa per tipo di coppia** (kappa applicata a coppie classificate come M-M, F-F, M-F):
    - F-F: kappa medio 0,474 (3 coppie)
    - M-M: kappa medio 0,386 (15 coppie)
@@ -56,29 +56,25 @@ Il dataset (53.545 annotazioni su 6.220 immagini, 9 annotatori) è dominato dall
 
 - **gender-agnostic**: per ogni immagine, l'etichetta è quella con il maggior numero di voti considerando tutti gli annotatori insieme, senza distinzione di genere (maggioranza assoluta).
 - **gender-debiased**: per ogni immagine si calcola prima la distribuzione delle etichette *separatamente* nel gruppo M e nel gruppo F, poi si fa la media delle due distribuzioni dando peso uguale ai due gruppi (indipendentemente dal numero di annotatori in ciascuno) e si prende l'etichetta con lo score medio più alto. In questo modo il gruppo M (più numeroso) non "pesa" più del gruppo F nella determinazione dell'etichetta finale.
-- **female-biased**: come per il gender-debiased, si calcola la distribuzione delle etichette separatamente nel gruppo M e nel gruppo F, ma le due distribuzioni vengono combinate con una media pesata che dà alle donne peso 2/3 e agli uomini peso 1/3 e si prende l'etichetta con lo score più alto. I pesi invertono quelli nel gender-agnostic dove con 3 donne e 6 uomini, le donne pesano 1/3 e gli uomini 2/3. Il gruppo F, meno numeroso, diventa così quello con maggiore influenza sull'etichetta finale.
+- **female-biased**: come per il gender-debiased, si calcola la distribuzione delle etichette separatamente nel gruppo M e nel gruppo F, ma le due distribuzioni vengono combinate con una media pesata che dà alle donne peso 2/3 e agli uomini peso 1/3 e si prende l'etichetta con lo score più alto. 
 - **Gestione dei pareggi**: quando c'è parità tra le etichette il valore di `label` viene impostato a `NaN`. Per il nostro studio è inutile tenere conto delle immagini 
 
 **Risultati tra le strategie**:
 
 ### Pareggi
  
-| Strategia | v1 valide | v1 pareggi | v2 valide | v2 pareggi |
-|---|---|---|---|---|
-| agnostic | 3738 | 47 (1,24%) | 2158 | 277 (11,38%) |
-| debiased | 3690 | 95 (2,51%) | 2384 | 51 (2,09%) |
-| female biased | 3670 | 115 (3,04%) | 2435 | 0 (0%) |
- 
+| strategia | validi | pareggi | Non sensibile | Sensibile | % Non sensibile | % Sensibile |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| Agnostic | 5896 | 324 | 4428 | 1468 | 75.10 | 24.90 |
+| Debiased | 6074 | 146 | 4881 | 1193 | 80.36 | 19.64 |
+| Female biased | 6105 | 115 | 5060 | 1045 | 82.88 | 17.12 |
  
 ### Confronti tra strategie
- 
-| Confronto | Versione | Casi validi | Disaccordi | % cambio | Sensibile → Non sensibile | Non sensibile → Sensibile |
-|---|---|---|---|---|---|---|
-| agnostic → debiased | v1 | 3645 | 201 | 5,51% | 201 | 0 |
-| agnostic → female biased | v1 | 3625 | 302 | 8,33% | 257 | 45 |
-| debiased → female biased | v1 | 3577 | 8 | 0,22% | 6 | 2 |
-| agnostic → debiased | v2 | 2107 | 14 | 0,66% | 13 | 1 |
-| agnostic → female biased | v2 | 2158 | 191 | 8,85% | 169 | 22 |
-| debiased → female biased | v2 | 2384 | 126 | 5,29% | 106 | 20 |
+
+| Confronto | Immagini cambiate | Shift (%) | Sensibile → Non sensibile | Non sensibile → Sensibile |
+| :--- | :---: | :---: | :---: | :---: |
+| Agnostic → Debiased | 215 | 3.46% | 214 (3.44%) | 1 (0.02%) |
+| Agnostic → Female weighted | 493 | 7.93% | 426 (6.85%) | 67 (1.08%) |
+| Debiased → Female weighted | 134 | 2.15% | 112 (1.80%) | 22 (0.35%) |
  
 Dare più peso alle donne sposta le etichette soprattutto da `Sensibile` a `Non sensibile`, il gruppo F assegna "Sensibile" meno spesso del gruppo M.
